@@ -10,9 +10,14 @@ import { after, before, test } from "node:test";
 
 let facilitator: Server;
 let settleCalls = 0;
+/** Runs inside the facilitator's /settle handler, i.e. while a payment is mid-settlement. */
+let duringSettle: (() => void) | undefined;
 let app: Server;
 let base = "";
-let mod: { createMandate: (b: Record<string, unknown>) => { mandateId: string } };
+let mod: {
+  createMandate: (b: Record<string, unknown>) => { mandateId: string };
+  getMandate: (id: string) => { expiresAt: string; status: string; runsCompleted: number } | undefined;
+};
 
 before(async () => {
   facilitator = createServer((req, res) => {
@@ -23,6 +28,7 @@ before(async () => {
       if (req.url?.endsWith("/verify")) return res.end(JSON.stringify({ isValid: true, payer: "0xabc" }));
       if (req.url?.endsWith("/settle")) {
         settleCalls += 1;
+        duringSettle?.();
         return setTimeout(() => res.end(JSON.stringify({ success: true, transaction: "0xtx", network: "base-sepolia", payer: "0xabc" })), 50);
       }
       res.end(JSON.stringify({ kinds: [] }));
@@ -110,4 +116,27 @@ test("an exhausted mandate is refused with 410 and never settles", async () => {
   settleCalls = 0;
   assert.equal((await pay(mandateId)).status, 410);
   assert.equal(settleCalls, 0);
+});
+
+test("a reserved run is still delivered when the mandate expires while its payment settles", async () => {
+  const { mandateId } = mod.createMandate({ maxRuns: 2 });
+  settleCalls = 0;
+  duringSettle = () => {
+    // The reservation was taken while the mandate was active; it lapses mid-settlement.
+    mod.getMandate(mandateId)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+  };
+  try {
+    const res = await pay(mandateId);
+    assert.equal(settleCalls, 1);
+    assert.equal(res.status, 200, "a settled payment must be paired with its run report");
+    const report = (await res.json()) as { mandateId: string; runNumber: number };
+    assert.equal(report.mandateId, mandateId);
+    assert.equal(report.runNumber, 1);
+  } finally {
+    duringSettle = undefined;
+  }
+  settleCalls = 0;
+  assert.equal((await pay(mandateId)).status, 410, "new payments for the expired mandate are refused");
+  assert.equal(settleCalls, 0);
+  assert.equal(mod.getMandate(mandateId)!.status, "expired");
 });

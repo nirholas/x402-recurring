@@ -223,18 +223,24 @@ export function reserveRun(id: string): RunReservation | RunRejection {
 /**
  * Executes one paid run. The x402 payment has already settled by the time this
  * runs, so the report — the purchased artifact — is returned in this response.
+ *
+ * With `reserved`, the caller holds a slot taken by `reserveRun` before the
+ * payment settled. That slot was checked deliverable while the mandate was
+ * active and no other payment can take it, so the run is owed even if the
+ * mandate's expiry passed while settlement was in flight: refusing it then
+ * would keep the money and withhold the run.
  */
 export function executeMandate(id: string, payload: unknown, reserved = false): Signed<RunReport> {
   if (reserved) releaseRun(id); // the held slot is consumed below
   const mandate = getMandate(id);
   if (!mandate) throw new MandateError(404, "MANDATE_NOT_FOUND", `No mandate ${id}`);
-  if (mandate.status === "expired")
+  if (mandate.status === "expired" && !reserved)
     throw new MandateError(410, "MANDATE_EXPIRED", `Mandate ${id} expired at ${mandate.expiresAt}`);
   if (mandate.status === "exhausted" || mandate.runsCompleted >= mandate.maxRuns)
     throw new MandateError(410, "MANDATE_EXHAUSTED", `Mandate ${id} has used all ${mandate.maxRuns} runs`);
 
   mandate.runsCompleted += 1;
-  if (mandate.runsCompleted >= mandate.maxRuns) mandate.status = "exhausted";
+  if (mandate.runsCompleted >= mandate.maxRuns && mandate.status === "active") mandate.status = "exhausted";
   resignInPlace(mandate); // runsCompleted/status moved — re-sign the document
   persist();
 
