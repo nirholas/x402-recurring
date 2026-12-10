@@ -1,8 +1,8 @@
 # x402-recurring
 
-> Standing orders for agents: mandate documents plus a client-side scheduler that pays per run and collects run reports
+> x402-recurring is a TypeScript reference service for recurring agent payments over x402: signed mandates, a client-side scheduler that pays each run in USDC on Base or Solana, and signed run reports.
 
-x402-recurring is an open-source repository by nirholas, part of the three.ws ecosystem.
+x402-recurring is a TypeScript (Express) service where a free signed mandate sets a task, a price per run and a run budget, and the payer's scheduler pays each run over x402. Apache-2.0.
 
 ## Docs
 

@@ -1,7 +1,7 @@
 {
   "name": "x402-recurring",
   "version": "0.1.0",
-  "description": "Standing orders for agents — mandate documents plus a client-side scheduler that pays per run and collects run reports",
+  "description": "Standing orders for AI agents over x402: signed mandates, a client-side scheduler that pays each run in USDC on Base or Solana, and signed run reports",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
   "type": "module",
@@ -23,7 +23,11 @@
     "standing-orders",
     "mandates",
     "scheduler",
-    "subscriptions"
+    "subscriptions",
+    "http-402",
+    "recurring-payments",
+    "express",
+    "typescript"
   ],
   "scripts": {
     "dev": "tsx src/server.ts",
@@ -56,5 +60,8 @@
     "uuid@<11.1.1": "^11.1.1",
     "ws@>=8.0.0 <8.23.0": "^8.23.1",
     "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  },
+  "bugs": {
+    "url": "https://github.com/nirholas/x402-recurring/issues"
   }
 }
