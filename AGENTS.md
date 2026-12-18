@@ -4,7 +4,7 @@ Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and ot
 
 ## What this repository is
 
-An Express service (TypeScript, port 4021) for recurring agent payments over x402. `POST /mandates` issues a free HMAC-signed mandate; `POST /execute/:mandateId` is the only paid route (the mandate's `pricePerRun`, default $0.005, clamped by `MAX_RUN_PRICE`) and returns a signed run report. Every 402 offers USDC on Base and on Solana. The server never pulls funds.
+An Express service (TypeScript, port 4021) for recurring agent payments over x402. `POST /mandates` issues a free HMAC-signed mandate; `POST /execute/:mandateId` is the only paid route (the mandate's `pricePerRun`, default $0.005, clamped by `MAX_RUN_PRICE`) and returns a signed run report. Every 402 (x402 v2, `PAYMENT-REQUIRED` header) offers USDC on Base and on Solana; one facilitator settles both rails. The server never pulls funds.
 
 - Homepage: https://nirholas.github.io/x402-recurring/
 - Source: https://github.com/nirholas/x402-recurring
@@ -14,7 +14,8 @@ An Express service (TypeScript, port 4021) for recurring agent payments over x40
 ## Repository layout
 
 - `src/server.ts`: routes and the x402 paywall wiring
-- `src/payments.ts`: dual-rail 402 challenge, facilitators, settlement
+- `src/payments.ts`: dual-rail x402 v2 paywall: 402 challenge, verify, `reserve` hook, then settle (this route settles before the handler; the paywall's default is to settle only after the handler answers below 400)
+- `src/x402.ts`: x402 v2 protocol layer on `@x402/core` (headers, CAIP-2 networks, facilitator, Bazaar extension, live manifest). Shared across the x402 Suite; do not edit it here.
 - `src/service.ts`: mandates, run reservation and execution
 - `src/sign.ts`, `src/store.ts`: HMAC signing and the JSON file store (`data/mandates.json`)
 - `src/schemas.ts`: route schemas published in the 402; derive from `openapi.json`

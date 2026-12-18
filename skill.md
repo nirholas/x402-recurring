@@ -94,7 +94,7 @@ Response `200`:
   "algorithm": "HMAC-SHA256",
   "settlement": {
     "rail": "evm",
-    "network": "base-sepolia",
+    "network": "eip155:84532",
     "transaction": "0xabc…",
     "payer": "0xPayer…",
     "amount": "5000"
@@ -202,29 +202,32 @@ Response `200`:
 
 **Pay in USDC on Base or Solana — your client picks the rail.**
 
-Every paid route answers an unpaid request with `402` and an `accepts` array
-holding both rails:
+Every paid route answers an unpaid request with `402`: the x402 v2
+`PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the
+JSON body, with an `accepts` array holding both rails (CAIP-2 networks):
 
 ```json
 {
-  "x402Version": 1,
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": { "url": "{BASE_URL}/execute/mnd_…", "description": "Execute one run of mandate mnd_… (heartbeat)", "mimeType": "application/json" },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "asset": "USDC (0x036CbD53842c5426634e7929541eC2318f3dCF7e)",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "<base units, 6 decimals>" },
-    { "scheme": "exact", "network": "solana-devnet", "asset": "USDC (4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU)",
-      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "<base units, 6 decimals>",
-      "extra": { "feePayer": "<facilitator sponsor>" } }
-  ]
+    { "scheme": "exact", "network": "eip155:84532", "amount": "5000", "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 120, "extra": { "name": "USDC", "version": "2" } },
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "5000", "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxTimeoutSeconds": 120, "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { "…": "how to call the route and what it returns" } }
 }
 ```
 
-- Protocol: **x402** (HTTP 402). Asset **USDC** on both rails.
-- EVM networks: `base-sepolia` (default) or `base` (`NETWORK=base`).
-- Solana networks: `solana-devnet` (default) or `solana` (`SOLANA_NETWORK=mainnet-beta`).
-- Facilitators — **one per rail, they are not interchangeable**:
-  - EVM: `https://x402.org/facilitator` (`FACILITATOR_URL`)
-  - Solana: `https://facilitator.payai.network` (`SOLANA_FACILITATOR_URL`) — the x402.org facilitator does not settle Solana.
-- Pay via `x402-fetch` (EVM), a Solana x402 client, or any x402-capable client: call the route, read `402`, pick an entry from `accepts`, sign, retry with the `X-PAYMENT` header. You get the artifact in the `200` body plus an `X-PAYMENT-RESPONSE` header carrying the settlement receipt (`{ rail, network, transaction, payer }`).
+`amount` is in USDC atomic units (6 decimals).
+
+- Protocol: **x402 v2** (HTTP 402). Asset **USDC** on both rails.
+- EVM networks: `eip155:84532` Base Sepolia (default) or `eip155:8453` Base (`NETWORK=base`).
+- Solana networks: `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` Devnet (default) or `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` mainnet. The Solana network follows the EVM one unless `SOLANA_NETWORK` is set.
+- Facilitator — **one settles both rails** (`FACILITATOR_URL`): `https://x402.org/facilitator` on test networks (default), `https://facilitator.payai.network` on mainnet. The Solana `feePayer` comes from the facilitator's `/supported` list, so you need USDC but no SOL.
+- Pay with `@x402/fetch` (register `ExactEvmScheme` from `@x402/evm` and/or `ExactSvmScheme` from `@x402/svm`) or any x402 v2 client: call the route, read the `402`, pick an entry from `accepts`, sign, retry with the `PAYMENT-SIGNATURE` header. The artifact comes back in the response body plus a `PAYMENT-RESPONSE` header carrying the facilitator's settlement result (`{ success, transaction, network, payer }`). `POST /execute/:mandateId` settles before the run executes: a run slot is reserved once the payment verifies, an unknown (`404`), expired or exhausted (`410`) mandate is refused before anything settles, and a failed settlement releases the slot without running. A v1 `X-PAYMENT` header is refused with a 402.
 
 ## Error codes
 

@@ -2,7 +2,7 @@
 
 > x402-recurring is a TypeScript reference service for recurring agent payments over x402: signed mandates, a client-side scheduler that pays each run in USDC on Base or Solana, and signed run reports.
 
-The server never pulls funds: the payer's own scheduler pays every run, so cancelling a standing order means not paying again. Test networks (base-sepolia, solana-devnet) are the default. Apache-2.0.
+The server never pulls funds: the payer's own scheduler pays every run, so cancelling a standing order means not paying again. Speaks x402 v2. Test networks (Base Sepolia eip155:84532, Solana Devnet solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1) are the default. Apache-2.0.
 
 ## Docs
 

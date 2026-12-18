@@ -29,15 +29,29 @@ before(async () => {
       if (req.url?.endsWith("/settle")) {
         settleCalls += 1;
         duringSettle?.();
-        return setTimeout(() => res.end(JSON.stringify({ success: true, transaction: "0xtx", network: "base-sepolia", payer: "0xabc" })), 50);
+        return setTimeout(() => res.end(JSON.stringify({ success: true, transaction: "0xtx", network: "eip155:84532", payer: "0xabc" })), 50);
       }
-      res.end(JSON.stringify({ kinds: [] }));
+      // /supported: the rails this facilitator settles (x402 v2 kinds).
+      res.end(
+        JSON.stringify({
+          kinds: [
+            { x402Version: 2, scheme: "exact", network: "eip155:84532" },
+            {
+              x402Version: 2,
+              scheme: "exact",
+              network: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+              extra: { feePayer: "CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5" },
+            },
+          ],
+          extensions: [],
+          signers: {},
+        }),
+      );
     });
   });
   await new Promise<void>((r) => facilitator.listen(0, r));
   const url = `http://127.0.0.1:${(facilitator.address() as AddressInfo).port}`;
   process.env.FACILITATOR_URL = url;
-  process.env.SOLANA_FACILITATOR_URL = url;
   process.env.DATA_DIR = `${process.env.TMPDIR || "/tmp"}/x402-recurring-test-${process.pid}`;
   process.env.PORT = "0";
 
@@ -51,7 +65,7 @@ before(async () => {
     paywall({
       "POST /execute/:mandateId": (req) => {
         const id = req.path.split("/")[2] || "";
-        return { price: "$0.005", description: "run", reserve: () => service.reserveRun(id) };
+        return { price: "$0.005", description: "run", settleFirst: true, reserve: () => service.reserveRun(id) };
       },
     }),
   );
@@ -72,18 +86,27 @@ after(() => {
   facilitator.close();
 });
 
-const payment = () =>
-  Buffer.from(
+/** An x402 v2 PaymentPayload for the Base entry of the route's own 402 challenge. */
+async function payment(id: string): Promise<string> {
+  const unpaid = await fetch(`${base}/execute/${id}`, { method: "POST" });
+  assert.equal(unpaid.status, 402);
+  const required = JSON.parse(Buffer.from(unpaid.headers.get("PAYMENT-REQUIRED") ?? "", "base64").toString()) as {
+    resource: unknown;
+    accepts: Array<{ network: string; amount: string; payTo: string }>;
+  };
+  const accepted = required.accepts.find((a) => a.network === "eip155:84532");
+  assert.ok(accepted, "the 402 offers the Base Sepolia rail");
+  return Buffer.from(
     JSON.stringify({
-      x402Version: 1,
-      scheme: "exact",
-      network: "base-sepolia",
+      x402Version: 2,
+      resource: required.resource,
+      accepted,
       payload: {
         signature: `0x${"00".repeat(65)}`,
         authorization: {
           from: "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-          to: "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-          value: "5000",
+          to: accepted.payTo,
+          value: accepted.amount,
           validAfter: "0",
           validBefore: "9999999999",
           nonce: `0x${"11".repeat(32)}`,
@@ -91,8 +114,14 @@ const payment = () =>
       },
     }),
   ).toString("base64");
+}
 
-const pay = (id: string) => fetch(`${base}/execute/${id}`, { method: "POST", headers: { "X-PAYMENT": payment(), "content-type": "application/json" }, body: "{}" });
+const pay = async (id: string) =>
+  fetch(`${base}/execute/${id}`, {
+    method: "POST",
+    headers: { "PAYMENT-SIGNATURE": await payment(id), "content-type": "application/json" },
+    body: "{}",
+  });
 
 test("payment for an unknown mandate is refused with 404 and never settles", async () => {
   settleCalls = 0;

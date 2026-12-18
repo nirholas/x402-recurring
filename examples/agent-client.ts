@@ -1,23 +1,27 @@
 /**
- * Full x402 flow: create a mandate (free), then pay for one execution and
- * print the signed run report plus the X-PAYMENT-RESPONSE settlement header.
+ * Full x402 v2 flow: create a mandate (free), then pay for one execution and
+ * print the signed run report plus the PAYMENT-RESPONSE settlement header
+ * (x402 v2, official `@x402/fetch` client).
  *
  * Usage:
  *   PRIVATE_KEY=0x... BASE_URL=http://localhost:4021 npx tsx examples/agent-client.ts
  */
+import { decodePaymentResponseHeader } from "@x402/core/http";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { decodeXPaymentResponse, wrapFetchWithPayment } from "x402-fetch";
 
 const BASE_URL = process.env.BASE_URL || "http://localhost:4021";
 const PRIVATE_KEY = process.env.PRIVATE_KEY;
 
 async function main() {
   if (!PRIVATE_KEY) {
-    console.error("Set PRIVATE_KEY to a funded base-sepolia key (USDC + a little ETH).");
+    console.error("Set PRIVATE_KEY to a funded Base Sepolia key (USDC; the facilitator pays the gas).");
     process.exit(1);
   }
   const account = privateKeyToAccount(PRIVATE_KEY as `0x${string}`);
-  const payFetch = wrapFetchWithPayment(fetch, account);
+  const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+  const payFetch = wrapFetchWithPayment(fetch, client);
 
   // 1. Create a mandate — free, no payment involved.
   const mandateRes = await fetch(`${BASE_URL}/mandates`, {
@@ -34,7 +38,7 @@ async function main() {
   const mandate = await mandateRes.json();
   console.log("Mandate created:\n", JSON.stringify(mandate, null, 2));
 
-  // 2. Execute one run — x402-fetch handles the 402 → pay → retry dance.
+  // 2. Execute one run — @x402/fetch handles the 402 → pay → retry dance.
   const runRes = await payFetch(`${BASE_URL}/execute/${mandate.mandateId}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -47,9 +51,9 @@ async function main() {
   const report = await runRes.json();
   console.log("\nSigned run report (the purchased artifact):\n", JSON.stringify(report, null, 2));
 
-  const paymentHeader = runRes.headers.get("x-payment-response");
+  const paymentHeader = runRes.headers.get("PAYMENT-RESPONSE");
   if (paymentHeader) {
-    console.log("\nX-PAYMENT-RESPONSE (settlement):\n", decodeXPaymentResponse(paymentHeader));
+    console.log("\nPAYMENT-RESPONSE (settlement):\n", decodePaymentResponseHeader(paymentHeader));
   }
 
   // 3. Verify the artifact signature server-side (free).
@@ -70,50 +74,38 @@ main().catch((err) => {
  * Paying on the Solana rail instead
  * ---------------------------------------------------------------------------
  * Every paid route here answers with a DUAL-RAIL 402: `accepts` holds one
- * base-sepolia entry and one solana-devnet entry. `wrapFetchWithPayment` above
- * picks the EVM one. To pay from a Solana wallet, pick the other entry and
- * build the `X-PAYMENT` envelope yourself:
+ * Base entry and one Solana entry (CAIP-2 networks). The client above only has
+ * an EVM signer, so it picks the Base one. Register the official SVM scheme
+ * next to (or instead of) it to pay from a Solana wallet; the facilitator's fee
+ * payer (`extra.feePayer`) covers the SOL network fee, so you need only USDC:
  *
- *   import {
- *     prepareSolanaCheckout,
- *     encodeX402Payment,
- *   } from "@three-ws/x402-payment-modal/server";
+ *   import { ExactSvmScheme } from "@x402/svm/exact/client";
+ *   import { createKeyPairSignerFromBytes } from "@solana/kit";
+ *   import { base58 } from "@scure/base";
  *
- *   const res = await fetch(url, { method: "POST" });          // 402
- *   const { accepts } = await res.json();
- *   const accept = accepts.find((a) => a.network.startsWith("solana"));
+ *   const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+ *   const client = new x402Client().register("solana:*", new ExactSvmScheme(signer));
+ *   const payFetch = wrapFetchWithPayment(fetch, client);
  *
- *   // 1. server-side helper builds the SPL transferChecked the buyer signs.
- *   //    accept.extra.feePayer sponsors the SOL fee, so you need only USDC.
- *   const { tx_base64 } = await prepareSolanaCheckout({
- *     accept, buyer: myPubkey, rpcUrl: process.env.SOLANA_RPC_URL,
- *   });
+ * The raw dual-rail 402, for reference (the `PAYMENT-REQUIRED` header carries
+ * the same object, base64-encoded):
  *
- *   // 2. sign tx_base64 with your keypair / Phantom.
- *   const signedTxBase64 = await signWithWallet(tx_base64);
- *
- *   // 3. wrap it into the x402 envelope and retry.
- *   const { x_payment } = encodeX402Payment({
- *     accept, signedTxBase64, resourceUrl: url,
- *   });
- *   const paid = await fetch(url, { method: "POST", headers: { "X-PAYMENT": x_payment } });
- *
- * In a browser the drop-in modal does all three steps for you:
- *   <script type="module" src="https://unpkg.com/@three-ws/x402-payment-modal"></script>
- *
- * The raw dual-rail 402 body, for reference:
- *
- *   $ curl -s -i -X POST http://localhost:4021/execute/mnd_…
+ *   $ curl -s -i -X POST http://localhost:4021/execute/mnd_YOUR_ID
  *   HTTP/1.1 402 Payment Required
+ *   PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Mi…
  *   {
- *     "x402Version": 1,
- *     "error": "X-PAYMENT header is required",
+ *     "x402Version": 2,
+ *     "error": "PAYMENT-SIGNATURE header is required",
+ *     "resource": { "url": "http://localhost:4021/execute/mnd_YOUR_ID", … },
  *     "accepts": [
- *       { "scheme": "exact", "network": "base-sepolia",  "asset": "0x036CbD…dCF7e",
- *         "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "5000" },
- *       { "scheme": "exact", "network": "solana-devnet", "asset": "4zMMC9…ncDU",
- *         "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "5000",
- *         "extra": { "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } }
- *     ]
+ *       { "scheme": "exact", "network": "eip155:84532", "amount": "5000", "asset": "0x036CbD…dCF7e",
+ *         "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 120,
+ *         "extra": { "name": "USDC", "version": "2" } },
+ *       { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "5000",
+ *         "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+ *         "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxTimeoutSeconds": 120,
+ *         "extra": { "feePayer": "<the facilitator's fee payer>" } }
+ *     ],
+ *     "extensions": { "bazaar": { … } }
  *   }
  * ------------------------------------------------------------------------- */

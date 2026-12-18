@@ -2,8 +2,8 @@
 
 Base URL: `http://localhost:4021` in development.
 
-All paid routes speak **x402** and offer **two rails** — USDC on Base (EVM) and
-USDC on Solana. The 402 challenge lists both; your client picks one. The
+All paid routes speak **x402 v2** and offer **two rails** — USDC on Base (EVM) and
+USDC on Solana. The 402 challenge (`PAYMENT-REQUIRED` header and body) lists both; your client picks one. The
 purchased artifact is always in the `200` body.
 
 | Route | Price | Returns |
@@ -126,7 +126,7 @@ PRIVATE_KEY=0x... npm run client
   "algorithm": "HMAC-SHA256",
   "settlement": {
     "rail": "evm",
-    "network": "base-sepolia",
+    "network": "eip155:84532",
     "transaction": "0xabc…",
     "payer": "0xPayer…",
     "amount": "5000"
@@ -138,37 +138,32 @@ PRIVATE_KEY=0x... npm run client
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4021/execute/:mandateId",
+    "description": "Execute one run of a mandate and return the signed run report.",
+    "mimeType": "application/json",
+    "serviceName": "x402-recurring"
+  },
   "accepts": [
     {
       "scheme": "exact",
-      "network": "base-sepolia",
-      "maxAmountRequired": "5000",
-      "resource": "http://localhost:4021/execute/:mandateId",
-      "description": "Execute one run of a mandate and return the signed run report.",
-      "mimeType": "application/json",
+      "network": "eip155:84532",
+      "amount": "5000",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
       "maxTimeoutSeconds": 120,
-      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-      "extra": {
-        "name": "USDC",
-        "version": "2"
-      }
+      "extra": { "name": "USDC", "version": "2" }
     },
     {
       "scheme": "exact",
-      "network": "solana-devnet",
-      "maxAmountRequired": "5000",
-      "resource": "http://localhost:4021/execute/:mandateId",
-      "description": "Execute one run of a mandate and return the signed run report.",
-      "mimeType": "application/json",
+      "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "amount": "5000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
       "maxTimeoutSeconds": 120,
-      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-      "extra": {
-        "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"
-      }
+      "extra": { "feePayer": "<the facilitator's fee payer>" }
     }
   ]
 }
@@ -328,8 +323,11 @@ curl -s http://localhost:4021/health
 
 | Header | Direction | Meaning |
 |---|---|---|
-| `X-PAYMENT` | request | Base64 x402 payload. EVM: signed EIP-3009 authorization. Solana: signed serialized transaction. |
-| `X-PAYMENT-RESPONSE` | response | Base64 `{ success, rail, network, transaction, payer }` settlement receipt. |
+| `PAYMENT-REQUIRED` | response (402) | Base64 x402 v2 `PaymentRequired`, the same object as the 402 body. |
+| `PAYMENT-SIGNATURE` | request | Base64 x402 v2 `PaymentPayload`. EVM: signed EIP-3009 authorization. Solana: signed serialized transaction. |
+| `PAYMENT-RESPONSE` | response | Base64 x402 v2 `SettleResponse`: `{ success, transaction, network, payer }`. |
+
+A v1 `X-PAYMENT` header is answered with a 402 asking for `PAYMENT-SIGNATURE`.
 
 Paid responses also echo that receipt in the body under `settlement`, purely for
 convenience. It is attached **after** the artifact is signed and is excluded from

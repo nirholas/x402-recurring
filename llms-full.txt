@@ -31,11 +31,12 @@ curl -s -X POST localhost:4021/mandates -H 'content-type: application/json' \
 
 curl -s -i -X POST localhost:4021/execute/mnd_...
 # -> HTTP/1.1 402 Payment Required
-#    {"x402Version":1,"accepts":[{"scheme":"exact","network":"base-sepolia","maxAmountRequired":"5000",...},
-#                                {"scheme":"exact","network":"solana-devnet","maxAmountRequired":"5000",...}]}
+#    PAYMENT-REQUIRED: eyJ4NDAy… (base64 of the same object as the body)
+#    {"x402Version":2,"resource":{...},"accepts":[{"scheme":"exact","network":"eip155:84532","amount":"5000",...},
+#                                {"scheme":"exact","network":"solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1","amount":"5000",...}]}
 ```
 
-Pay for runs with the example clients, which use `x402-fetch` and a funded Base Sepolia key:
+Pay for runs with the example clients, which use `@x402/fetch` and a funded Base Sepolia key:
 
 ```bash
 PRIVATE_KEY=0xYourFundedBaseSepoliaKey npm run client      # one full paid flow
@@ -46,25 +47,18 @@ Run `npm test` for the test suite (`tests/settle-order.test.ts`: a payment for a
 
 ## Pay in USDC on Base or Solana
 
-Every paid route answers an unpaid request with a 402 whose `accepts` array carries both rails:
+Every paid route answers an unpaid request with an x402 v2 402: the `PaymentRequired` object in the base64 `PAYMENT-REQUIRED` header and as the body, whose `accepts` array carries both rails with CAIP-2 networks:
 
 | Rail | Networks | Asset | payTo (default) |
 |---|---|---|---|
-| EVM | `base-sepolia` (default), `base` | USDC | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
-| Solana | `solana-devnet` (default), `solana` | USDC | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+| EVM | `eip155:84532` Base Sepolia (default), `eip155:8453` Base | USDC | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` Devnet (default), `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` mainnet | USDC | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
 The default receive addresses are public suite addresses. Set `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS` to your own to be paid.
 
-Each rail settles through its own facilitator. They are not interchangeable:
+One facilitator (`FACILITATOR_URL`) verifies and settles both rails. Unset, it is `https://x402.org/facilitator` on the test networks (it settles only Base Sepolia and Solana Devnet) and `https://facilitator.payai.network` on mainnet. At startup the server reads the facilitator's `/supported` list and leaves out of the 402 any rail it cannot settle. On Solana, `extra.feePayer` is the facilitator's fee payer from that list, so a payer needs only USDC, never SOL for gas.
 
-| Rail | Facilitator | Env |
-|---|---|---|
-| EVM | `https://x402.org/facilitator` | `FACILITATOR_URL` |
-| Solana | `https://facilitator.payai.network` | `SOLANA_FACILITATOR_URL` |
-
-The x402.org reference facilitator settles Base but not Solana, so the Solana rail defaults to PayAI's. On Solana, `extra.feePayer` is that facilitator's sponsor account, discovered from its `/supported` endpoint at boot (or pinned with `SOLANA_FEE_PAYER`), so a payer needs only USDC, never SOL for gas.
-
-Mainnet: `NETWORK=base`, `SOLANA_NETWORK=mainnet-beta` (or `solana`), and mainnet-capable `FACILITATOR_URL` and `SOLANA_FACILITATOR_URL`.
+Mainnet: `NETWORK=base`. The Solana rail follows it to mainnet unless `SOLANA_NETWORK` is set, and the facilitator defaults to PayAI.
 
 ## API
 
@@ -95,20 +89,20 @@ Built-in tasks: `heartbeat` (liveness snapshot), `counter` (progress across runs
 
 1. Call a paid route with no payment: **402** with `accepts[]` quoting the exact price on both rails.
 2. Your client picks a rail and signs: EIP-3009 `transferWithAuthorization` (EVM) or a serialized SPL transfer (Solana).
-3. Retry with the `X-PAYMENT` header. The facilitator for that rail verifies and settles.
-4. The server returns the artifact in the 200 body, plus `X-PAYMENT-RESPONSE` carrying `{ rail, network, transaction, payer }`.
+3. Retry with the `PAYMENT-SIGNATURE` header. The facilitator verifies the payment, the server reserves a run, then the facilitator settles.
+4. The server runs the task and returns the artifact in the 200 body, plus `PAYMENT-RESPONSE` carrying the facilitator's `{ success, transaction, network, payer }`.
 
-The challenge comes first: an unpaid request gets the 402 before the mandate id is looked up. After the payment verifies and before it settles, the server checks that the mandate exists, is not expired and has a run left, so a payment for a missing, expired or exhausted mandate is never settled.
+The challenge comes first: an unpaid request gets the 402 before the mandate id is looked up. After the payment verifies and before it settles, the server checks that the mandate exists, is not expired and has a run left, so a payment for a missing, expired or exhausted mandate is never settled. This route settles before the run executes (the reserved run slot is what keeps two payments for the last run from both settling), so the run report can carry the settlement transaction; a failed settlement releases the slot and runs nothing.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `4021` | HTTP port |
-| `NETWORK` | `base-sepolia` | `base` for mainnet |
-| `SOLANA_NETWORK` | `solana-devnet` | `mainnet-beta` or `solana` for mainnet |
+| `NETWORK` | `base-sepolia` | `base` for mainnet, or a CAIP-2 id |
+| `SOLANA_NETWORK` | follows `NETWORK` | Devnet with Base Sepolia, mainnet with Base; `devnet` / `mainnet-beta` to override |
 | `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | suite addresses | Where payments go |
-| `FACILITATOR_URL`, `SOLANA_FACILITATOR_URL` | see above | One facilitator per rail |
+| `FACILITATOR_URL` | x402.org on testnets, PayAI on mainnet | Verifies and settles both rails |
 | `SIGNING_SECRET` | `dev-secret-change-me` | HMAC-SHA256 key for every signed artifact. The default is public: set your own in production. |
 | `MAX_RUN_PRICE` | `0.10` | Upper bound for a mandate's `pricePerRun`, in dollars |
 | `DATA_DIR` | `data` | Where `mandates.json` is stored |
@@ -137,11 +131,11 @@ The server does, with HMAC-SHA256 and `SIGNING_SECRET`. Post any signed mandate 
 
 ### Which chains and wallets does it support?
 
-USDC on Base (`base-sepolia` by default, `base` for mainnet) and on Solana (`solana-devnet` by default, `solana` for mainnet). The client picks a rail from the 402. The example clients in `examples/` pay on the EVM rail with a viem account through `x402-fetch`.
+USDC on Base (`eip155:84532` Base Sepolia by default, `eip155:8453` for mainnet) and on Solana (Devnet by default, mainnet with `NETWORK=base`). The client picks a rail from the 402. The example clients in `examples/` pay on the EVM rail with a viem account through `@x402/fetch`; v1 clients (`x402-fetch` 1.x) are refused with a 402 asking for `PAYMENT-SIGNATURE`.
 
 ### Does it call any external API?
 
-Only the facilitators, to verify and settle payments, and the Solana facilitator's `/supported` endpoint, asked once and cached, to find the fee-payer account. The tasks themselves run inside the server and need no API keys.
+Only the x402 facilitator: its `/supported` list once at startup (the rails it settles and the Solana fee payer), then verify and settle for each payment. The tasks themselves run inside the server and need no API keys.
 
 ### What happens when a mandate runs out?
 
